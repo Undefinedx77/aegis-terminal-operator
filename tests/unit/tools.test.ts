@@ -89,8 +89,12 @@ const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio
 writeFileSync(${JSON.stringify(grandchildPidFile)}, String(c.pid)); setTimeout(() => {}, 20000);`);
     const ac = new AbortController();
     const p = runCommand(['node', parent], { cwd: m.ws, env: process.env, signal: ac.signal });
-    for (let i = 0; i < 100 && !existsSync(grandchildPidFile); i += 1) await new Promise((r) => setTimeout(r, 50));
-    const grandchild = Number(readFileSync(grandchildPidFile, 'utf8'));
+    // Wait for a complete pid, not just the file: it can exist before the pid is written, and
+    // Number('') is 0, which process.kill would treat as this test's own process group.
+    const readPid = () => (existsSync(grandchildPidFile) ? Number(readFileSync(grandchildPidFile, 'utf8')) : 0);
+    for (let i = 0; i < 300 && !(readPid() > 0); i += 1) await new Promise((r) => setTimeout(r, 50));
+    const grandchild = readPid();
+    expect(grandchild).toBeGreaterThan(0);
     ac.abort();
     await expect(p).rejects.toThrow('cancelled');
     // A killed process can linger as a zombie until launchd/init reaps it; poll rather than sleep.

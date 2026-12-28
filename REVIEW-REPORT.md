@@ -55,9 +55,17 @@ In the working copy, with the sibling repos next to it: 147 passed, including go
 | R-07 | The process-group cancel test was flaky under load, and the gate script didn't fail on a failed repeat run. | The test polls for the process to exit; the gate now fails on any failed repeat. | Fixed |
 | R-08 | The README's demo excerpt was condensed, and the child-environment claim was broader than the test. | The excerpt is copied verbatim from the committed transcript; the claim now says what Aegis passes. | Fixed |
 | R-09 | Captions run on the mock provider only, not the local model the design asked for. | Recorded as ADR-007 and in the roadmap. | Accepted |
+| R-10 | **Another flaky process test.** The fix-pass gate failed once: 1 test failed in the coverage run in a fresh clone, then passed in both repeat runs and in six more runs (three of them concurrent). The gate didn't print the test's name. The one timing race found: the grandchild-cleanup test waited only for the pid file to exist, not for its contents. An empty file gives `Number('') = 0`, and `process.kill(0, 0)` checks the test's own process group, which is always alive. The wait was also capped at 5 s. | The test waits up to 15 s for a complete, positive pid. `gate.sh` now prints the failing tests' names when the coverage run fails. Because the original failure wasn't named, this is the likely cause, not a proven one. | `tests/unit/tools.test.ts`: "cancel stops the child and its own children" |
 
 ## Open items
 
 - The two pending reviews above.
 - Live runs: a real llama-server and model, the Gemini API, and the delegates. None was run during the build (ADR-008, ADR-009).
 - Before a model is downloaded: record its license in `docs/MODELS.md`.
+
+## Fix pass (2026-12-27)
+
+One pass of fixes before the owner's review, pushed as one push.
+
+- Dependabot: the `actions/checkout` and `actions/setup-node` updates were merged after CI passed on each; the TypeScript 7 group PR was closed, and TypeScript major updates are now ignored in `.github/dependabot.yml` (see `docs/DECISIONS.md`).
+- R-10 (above): flaky-test fix. The gate result for the pushed commit is below.

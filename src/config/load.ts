@@ -3,7 +3,8 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { z } from 'zod';
-import type { AegisPaths } from './home.js';
+import { expandPath, type AegisPaths } from './home.js';
+import { realish, workspaceRootProblems } from '../policy/paths.js';
 import { ConfigSchema, PolicySchema, type Config, type Policy } from './schema.js';
 
 export class ConfigError extends Error {
@@ -45,6 +46,7 @@ export function loadConfig(paths: AegisPaths): { config: Config; policy: Policy 
   if (existsSync(paths.config)) problems.push(...permissionProblems(paths.config, 'dir'));
   const config = readJson(paths.configFile, ConfigSchema, 'config.json', problems);
   const policy = existsSync(paths.policyFile) ? readJson(paths.policyFile, PolicySchema, 'policy.json', problems) : PolicySchema.parse({});
+  if (config) problems.push(...workspaceRootProblems(config.workspaceRoots.map((r) => realish(expandPath(r, paths.userHome, paths.userHome))), { userHome: paths.userHome, aegisHome: paths.home }));
   if (problems.length || !config || !policy) throw new ConfigError(problems);
   return { config, policy };
 }

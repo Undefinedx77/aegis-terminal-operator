@@ -67,6 +67,8 @@ const host = z
 export const PolicySchema = z.strictObject({
   /** Hosts the fetch tool may reach, besides 127.0.0.1. Exact match; no wildcards. */
   allowHosts: z.array(host).default([]),
+  /** Loopback ports the fetch tool may reach besides the local model's port (a local dev server, say). */
+  loopbackPorts: z.array(z.number().int().min(1).max(65535)).max(20).default([]),
   /** Offer "allow this exact command for this session" on T2 prompts. */
   sessionAllow: z.boolean().default(true),
 });

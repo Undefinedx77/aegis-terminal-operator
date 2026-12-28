@@ -2,6 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- Fixes from the independent review (SECURITY-AUDIT F-11 to F-15): rg file-selection flags are denied, so a later glob can't re-include `.env`; git and gitleaks are refused in repositories whose own config runs programs; npm confirmations show the script bodies, and a risky project `.npmrc` is refused; secret-file names and protected folders are widened, and broad workspace roots are rejected; loopback fetch is limited to the model's port and listed ports. Eight red-team tests were added.
+
+### Changed
+
+- `policy.json` accepts `loopbackPorts`.
+
 ## [0.1.0] - 2026-12-27
 
 ### Added

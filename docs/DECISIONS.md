@@ -59,3 +59,7 @@ Dependabot ignores TypeScript major versions (`.github/dependabot.yml`): the Typ
 ## ADR-014: @types/node follows the lowest supported Node
 
 Dependabot ignores major `@types/node` updates, so the types match Node 22 (the `engines` floor) and code can't use APIs that Node 22 lacks.
+
+## ADR-015: Refuse git and npm in projects whose own config runs programs
+
+A project folder can make git or npm run programs through files Aegis doesn't control: local git config (filter drivers, signature checks, pagers, aliases) and `.npmrc` (`script-shell`, `node-options`). `-c` overrides can't cover every key (`filter.*` has no wildcard), so Aegis reads those files first, without running anything, and refuses the command (T4) if they define programs. The cost: repositories that set their own hooks or aliases can't be used with Aegis's git tools. Found by the independent review (CR-02, CR-03; SECURITY-AUDIT F-12, F-13).

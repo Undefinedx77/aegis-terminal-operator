@@ -38,7 +38,7 @@ you ── aegis CLI (REPL · ask · run · brief · handoff · doctor · log ·
 | `src/cli/` | `index.ts` (commands, REPL, Ctrl-C, confirmation prompt), `doctor.ts`, `demo.ts`, `render.ts` |
 | `src/core/` | `session.ts` (the loop and slash commands), `planner.ts`, `budget.ts`, `children.ts` (pid registry for panic) |
 | `src/router/` | `detectors.ts` (scanner rules, phone check, denylist, redaction), `route.ts` |
-| `src/policy/` | `engine.ts`, `tiers.ts`, `paths.ts` (realpath jail), `commands.ts` (allowlist and run-time hardening), `network.ts`, `actions.ts` (tool argument schemas) |
+| `src/policy/` | `engine.ts`, `tiers.ts`, `paths.ts` (realpath jail), `commands.ts` (allowlist and run-time hardening), `secrets.ts` (secret file names, shared by the jail and the command checks), `project.ts` (what a project's own git config and `.npmrc` could run; npm script previews), `network.ts`, `actions.ts` (tool argument schemas) |
 | `src/tools/` | `fs-tools.ts` (read, list, search, write with backup, trash, undo), `exec.ts` (spawn without a shell, scrubbed env, process groups), `fetch.ts`, `diff.ts` |
 | `src/providers/` | `provider.ts` (interface, SSE), `llamacpp.ts`, `gemini.ts`, `mock.ts`, `server.ts` (start and stop llama-server) |
 | `src/delegates/` | `delegates.ts`: the only code that builds `claude -p` and `gemini -p` command lines |

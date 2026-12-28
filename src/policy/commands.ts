@@ -3,6 +3,8 @@
 
 import type { Tier } from '../audit/log.js';
 import { checkPath, type JailContext } from './paths.js';
+import { GIT_READ_SAFETY, GIT_SAFETY } from './project.js';
+import { isSecretFileName, RG_SECRET_EXCLUDES } from './secrets.js';
 
 export type CommandVerdict = { ok: true; tier: Tier; reason: string } | { ok: false; tier: Tier; reason: string };
 
@@ -39,28 +41,28 @@ const GIT_DANGEROUS_OPTS = /^(--output|-o$|--ext-diff|--exec|--upload-pack|--rec
 const deny = (tier: Tier, reason: string): CommandVerdict => ({ ok: false, tier, reason });
 const allowTier = (tier: Tier, reason: string): CommandVerdict => ({ ok: true, tier, reason });
 
-const ENV_NAME = /^\.env(\..+)?$/;
-
-/** True when any part of the argument (split on = : /) is a .env file name other than .env.example. */
+/** True when any part of the argument (split on = : /) is a secret file name (see secrets.ts). */
 export function namesEnvFile(arg: string): boolean {
-  return arg.split(/[=:/]/).some((part) => ENV_NAME.test(part) && part !== '.env.example');
+  return arg.split(/[=:/]/).some(isSecretFileName);
 }
+
+/** rg flags that add or override which files are searched: a later glob would re-include .env. */
+const RG_FILE_SELECTION = /^(--i?glob|--type-add|--ignore-file|--pre)|^-[a-zA-Z]*g/;
 
 /**
  * The argv Aegis actually spawns (also shown in the confirmation preview).
- * - rg always gets globs that exclude .env files, so even a --hidden search cannot print them.
- * - git runs with the repository's program hooks turned off: a cloned repo's .git/config can
- *   otherwise make "read-only" git status or git diff run a program (core.fsmonitor,
- *   diff.external, textconv) and git commit run hooks. Filter drivers are not covered; see
- *   docs/THREAT-MODEL.md.
+ * - rg ignores any rg config file and always gets globs that exclude secret files, so even a
+ *   --hidden search can't print them. User glob flags are denied, so nothing can re-include them.
+ * - git runs with program hooks turned off. This is the second layer: the engine first refuses
+ *   to run git at all in a repository whose own config defines programs (project.ts).
  */
 export function hardenArgv(argv: readonly string[]): string[] {
   const [cmd, sub, ...rest] = argv;
-  if (cmd === 'rg') return ['rg', '--glob=!.env', '--glob=!.env.*', ...argv.slice(1)];
+  if (cmd === 'rg') return ['rg', '--no-config', ...RG_SECRET_EXCLUDES, ...argv.slice(1)];
   if (cmd === 'git' && sub !== undefined) {
-    const safety = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat'];
+    const read = GIT_READ.has(sub);
     const diffFlags = sub === 'diff' || sub === 'log' ? ['--no-ext-diff', '--no-textconv'] : [];
-    return ['git', ...safety, sub, ...diffFlags, ...rest];
+    return ['git', ...GIT_SAFETY, ...(read ? GIT_READ_SAFETY : []), sub, ...diffFlags, ...rest];
   }
   return [...argv];
 }
@@ -78,8 +80,8 @@ export function classifyCommand(argv: readonly string[], jail: JailContext): Com
   const inline = INLINE_CODE[cmd];
   if (inline && args.some((a) => inline.some((flag) => a === flag || a.startsWith(`${flag}=`)))) return deny('T4', `inline code (${cmd} ${args.find((a) => inline.some((f) => a === f || a.startsWith(`${f}=`)))}) is not allowed`);
 
-  // No argument may name a .env file (git show HEAD:.env, rg KEY .env, --file=.env.local).
-  if (args.some(namesEnvFile)) return deny('T4', '.env files hold secret values; commands may not name them');
+  // No argument may name a secret file (git show HEAD:.env, rg KEY .env, --file=prod.env, id_rsa).
+  if (args.some(namesEnvFile)) return deny('T4', 'secret files (.env, keys, credentials) hold secret values; commands may not name them');
 
   // Every path-like argument must pass the jail.
   for (const a of args) {
@@ -114,6 +116,7 @@ export function classifyCommand(argv: readonly string[], jail: JailContext): Com
     }
     case 'rg': {
       if (args.some((a) => a.startsWith('--pre') || a === '-z' || a === '--search-zip')) return deny('T4', 'rg options that run other programs are not allowed');
+      if (args.some((a) => RG_FILE_SELECTION.test(a))) return deny('T4', 'rg options that choose which files are searched (-g, --glob, --iglob, --type-add, --ignore-file) could re-include secret files');
       if (args.some((a) => a === '-L' || a === '--follow' || /^-[a-zA-Z]*L/.test(a))) return deny('T4', 'rg --follow could leave the workspace through a symlink');
       return allowTier('T2', 'rg (search)');
     }

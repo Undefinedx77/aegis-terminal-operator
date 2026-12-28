@@ -10,7 +10,9 @@ import type { Config, Policy } from '../config/schema.js';
 import { buildClaudeCommand, buildGeminiCommand, showCommand } from '../delegates/delegates.js';
 import { isToolName, TOOL_ARGS, toArgv, type ToolArgs } from '../policy/actions.js';
 import { hardenArgv } from '../policy/commands.js';
-import { argvKey, decide, type PolicyContext, type PolicyDecision } from '../policy/engine.js';
+import { argvKey, decide, execFolder, type PolicyContext, type PolicyDecision } from '../policy/engine.js';
+import { npmProjectDir, npmScriptName, npmScriptPreview } from '../policy/project.js';
+import { portOf } from '../policy/network.js';
 import { checkPath, realish } from '../policy/paths.js';
 import { collect, type ChatMessage, type Provider } from '../providers/provider.js';
 import { classify, route, type RouteDecision } from '../router/route.js';
@@ -88,6 +90,7 @@ export class Session {
       installDir: d.installDir,
       cwd: d.cwd,
       allowHosts: d.policy.allowHosts,
+      loopbackPorts: [portOf(new URL(d.config.providers.local.baseUrl)), ...d.policy.loopbackPorts],
       sessionAllowed: this.sessionAllowed,
       delegateFolders: { claude: d.config.delegates.claudeCode.folders.map(expand), gemini: d.config.delegates.geminiCli.folders.map(expand) },
     };
@@ -207,8 +210,12 @@ export class Session {
       preview = v.ok ? this.workspace.previewWrite(v.real, a.content) : a.path;
     } else if (tool === 'trash') preview = `move ${(args as ToolArgs['trash']).path} to the Aegis trash (undo restores it)`;
     else if (tool === 'exec') {
-      const argv = hardenArgv(toArgv(args as ToolArgs['exec']));
+      const e = args as ToolArgs['exec'];
+      const argv = hardenArgv(toArgv(e));
       preview = `argv: ${JSON.stringify(argv)}`;
+      // An npm script name says little; show the commands it will actually run (CR-03).
+      const script = npmScriptName(argv);
+      if (script !== undefined) preview += `\n${npmScriptPreview(script, npmProjectDir(this.execCwd(e.cwd), this.ctx.roots))}`;
       allowSession = this.d.policy.sessionAllow && decision.tier === 'T2';
     } else if (tool === 'fetch') preview = `GET ${(args as ToolArgs['fetch']).url}`;
     else if (tool === 'delegate') {
@@ -236,13 +243,9 @@ export class Session {
 
   /** The command's folder: the one asked for, else the current folder if it is in a workspace root, else the first root. */
   private execCwd(asked: string | undefined): string {
-    if (asked !== undefined) {
-      const v = checkPath(asked, this.ctx);
-      if (!v.ok) throw new Error(v.reason);
-      return v.real;
-    }
-    const here = checkPath(this.d.cwd, this.ctx);
-    return here.ok ? here.real : (this.ctx.roots[0] ?? this.d.cwd);
+    const f = execFolder(asked, this.ctx);
+    if (!f.ok) throw new Error(f.reason);
+    return f.dir;
   }
 
   /**

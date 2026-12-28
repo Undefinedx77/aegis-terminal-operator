@@ -4,6 +4,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { expandPath } from '../config/home.js';
+import { isSecretFileName } from './secrets.js';
 
 export interface JailContext {
   /** Real paths of the workspace roots. */
@@ -45,6 +46,16 @@ export function forbiddenRoots(ctx: Pick<JailContext, 'userHome' | 'aegisHome' |
     join(h, '.docker'),
     join(h, '.config', 'gh'),
     join(h, '.netrc'),
+    join(h, '.git-credentials'),
+    join(h, '.npmrc'),
+    join(h, '.gemini'),
+    join(h, '.claude'),
+    join(h, '.config', 'gcloud'),
+    join(h, '.zsh_history'),
+    join(h, '.zsh_sessions'),
+    join(h, '.bash_history'),
+    join(h, '.python_history'),
+    join(h, '.node_repl_history'),
     join(lib, 'Keychains'),
     join(lib, 'LaunchAgents'),
     '/Library/LaunchAgents',
@@ -65,8 +76,6 @@ export function forbiddenRoots(ctx: Pick<JailContext, 'userHome' | 'aegisHome' |
   ];
 }
 
-const ENV_FILE = /^\.env(\..+)?$/;
-
 export function checkPath(input: string, ctx: JailContext): PathVerdict {
   if (input.includes('\0')) return { ok: false, tier: 'T4', reason: 'path contains a NUL byte' };
   const lexical = expandPath(input, ctx.userHome, ctx.cwd);
@@ -78,7 +87,29 @@ export function checkPath(input: string, ctx: JailContext): PathVerdict {
     }
   }
   const name = basename(real);
-  if (ENV_FILE.test(name) && name !== '.env.example') return { ok: false, tier: 'T4', reason: '.env files hold secret values; only .env.example can be read' };
+  if (isSecretFileName(name) || isSecretFileName(basename(lexical))) return { ok: false, tier: 'T4', reason: 'secret files (.env, .envrc, .npmrc, keys, credentials) hold secret values; only *.example copies can be read' };
   if (!ctx.roots.some((r) => within(real, r))) return { ok: false, tier: 'outside', reason: 'outside the workspace roots (checked after resolving symlinks)' };
   return { ok: true, real };
+}
+
+/**
+ * Problems with the configured workspace roots (real paths): a root may not be the file-system
+ * root or the home folder itself, and may not contain a protected location. The jail would still
+ * deny those locations; this keeps the config from relying on that alone.
+ * Aegis's install directory is left out on purpose: a folder of sibling repos may contain it,
+ * and the jail always denies it.
+ */
+export function workspaceRootProblems(roots: readonly string[], ctx: Pick<JailContext, 'userHome' | 'aegisHome'>): string[] {
+  const protectedRoots = forbiddenRoots({ ...ctx, installDir: ctx.aegisHome });
+  const problems: string[] = [];
+  for (const root of roots) {
+    const shown = root.startsWith(ctx.userHome) ? `~${root.slice(ctx.userHome.length)}` : root;
+    if (root === sep || root === ctx.userHome || realish(root) === realish(ctx.userHome)) {
+      problems.push(`workspaceRoots: ${shown || '~'} is too broad; list project folders instead`);
+      continue;
+    }
+    const inside = protectedRoots.filter((f) => within(f, root) || within(realish(f), realish(root)));
+    if (inside.length) problems.push(`workspaceRoots: ${shown} contains protected locations (${[...new Set(inside)].map((f) => (f.startsWith(ctx.userHome) ? `~${f.slice(ctx.userHome.length)}` : f)).slice(0, 3).join(', ')})`);
+  }
+  return problems;
 }

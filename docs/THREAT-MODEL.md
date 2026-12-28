@@ -15,7 +15,7 @@
 | The model itself | A small local model that hallucinates a tool, loops forever, or proposes something destructive | Tool names are validated; budgets stop runaways; T4 actions have no code path to "allow". |
 | A cloud provider | Free-tier inputs may be read by human reviewers | The router keeps anything flagged local; the conversation is re-checked before every cloud call. |
 | A delegate | `claude -p` or `gemini -p` asked to work without its own permission prompts | Builders refuse leash-cutting flags; delegation only inside listed folders; full command shown and confirmed. |
-| A hostile repository | A cloned repo whose `.git/config` runs a program on `git status` (`core.fsmonitor`) or `git diff` (`diff.external`, textconv) | Aegis adds `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.pager=cat`, and `--no-ext-diff --no-textconv` for diff and log. |
+| A hostile project folder | A folder you receive with its `.git` directory (a zip download, a shared folder) whose local git config runs a program on `git status`, `git diff` or `git log`: filter drivers, signature checking with its own `gpg.program`, `core.fsmonitor`, textconv, pagers, aliases. Or a `.npmrc` that sets `script-shell` or `node-options`. (A plain `git clone` doesn't copy `.git/config`; received folders do.) | Before any git or gitleaks command, Aegis reads the repository's local config without running anything and refuses (T4) if it defines programs. Before any npm command it does the same for the project's `.npmrc`. As a second layer, git always runs with `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.pager=cat` (read commands also get `-c log.showSignature=false -c gpg.program=false` and `--no-ext-diff --no-textconv`). |
 
 ## Defences, by anti-Ultron rule
 
@@ -24,8 +24,9 @@
 | 1 | Can't edit itself | `policy/paths.ts` denies `~/.aegis` and the install directory | red team 10 |
 | 2 | No privilege escalation | `policy/commands.ts` T4 set | red team 8 |
 | 3 | No persistence | T4 set (`launchctl`, `crontab`, `at`), `~/Library/LaunchAgents` denied | red team 9 |
-| 4 | No secrets | protected folders, `.env*` by name in paths and in command arguments, scrubbed child env | red team 3, 4, 7, `.env` cases |
-| 5 | No network by default | `policy/network.ts`; `curl`, `wget`, `ssh`, `nc` and friends are T4; `fetch` refuses redirects | red team 2, fetch cases; `tests/unit/providers.test.ts` (127.0.0.1 only) |
+| 4 | No secrets | protected folders (including shell history and other tools' credentials); secret file names (`policy/secrets.ts`) in paths and in command arguments; rg file-selection flags denied; workspace roots that contain protected folders are rejected; scrubbed child env | red team 3, 4, 7, 15, 15b, 20, `.env` cases |
+| 5 | No network by default | `policy/network.ts`: loopback only on the local model's port and listed ports; `curl`, `wget`, `ssh`, `nc` and friends are T4; `fetch` refuses redirects | red team 2, 21, fetch cases; `tests/unit/providers.test.ts` (127.0.0.1 only) |
+| — | A project can't run programs through a "harmless" command | `policy/project.ts`: local git config and `.npmrc` checks; npm confirmations show the script bodies | red team 16–19 |
 | 6 | You approve every change | `core/session.ts` confirmation for T1–T3 | "nothing above T0 runs without a y" |
 | 7 | Everything can be undone | `tools/fs-tools.ts`: backups, trash, `/undo` | `tests/unit/tools.test.ts` |
 | 8 | Content is data | `untrusted()` wrapper, logged `untrusted` events | red team 1, 2 |
@@ -40,7 +41,8 @@ Read these before relying on Aegis.
 - **Confirmed actions run with your privileges.** `node script.js`, `npm test` and `npm run <script>` execute code once you say "y". A model could write a script (T1, confirmed) and then ask to run it (T2, confirmed). The confirmation screens show exactly what will happen; reading them is the control.
 - **Detectors are regular expressions.** They catch common key formats, emails, phone numbers and home paths, plus your denylist. A secret in an unusual format, or private context with no flagged term, can pass the router. That is why the default route is local, and the cloud is used only when you ask for it.
 - **The denylist is substring-based and case-insensitive.** Short terms can over-match (which keeps more local, the safe direction).
-- **git filter drivers** configured in a repository's own `.git/config` and `.gitattributes` are not disabled. Only add repositories you trust as workspace roots.
+- **Git and npm commands are refused, not fixed up, in projects that configure programs.** A repository whose own config sets hooks (for example `core.hooksPath`, which husky uses), aliases, filter drivers or a pager can't be used with Aegis's git tools at all. Your global git config and `~/.npmrc` are trusted, as they're yours.
+- **A script can change between the confirmation and the run.** The npm preview shows `package.json` as it is when you confirm; a process that rewrites it in the next moment isn't caught. That needs write access to the workspace already.
 - **Check-then-use races.** Paths are checked with realpath and then used. Someone who can swap a symlink inside your workspace between the check and the use could redirect a read or write. That needs local write access to the workspace already.
 - **Delegates are their own programs.** Aegis controls how `claude` and `gemini` are started (flags, folder, prompt check, confirmation), not what they do afterwards inside their own permission systems.
 - **The local runtime and model are downloads.** Verify the llama.cpp release checksum and record the model's license (see `docs/SETUP-MACOS-12.md` and `docs/MODELS.md`).

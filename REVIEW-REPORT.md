@@ -5,11 +5,11 @@
 | Review | Status |
 |---|---|
 | Self-review during the build (Claude Code) | Done, below |
-| Joey Al | **Pending** |
-| Separate Claude session | **Pending** |
-| Gemini review | Not done (blocked); the "How this was built" line doesn't claim it |
+| Independent review | Separate Claude session on commit `f20d25d`, 2026-12-27. Findings: 5, all fixed or recorded (see "Independent review findings"). |
+| Owner review (Joey Al) | Not yet recorded |
+| Gemini review | Not done: the CLI's free sign-in no longer supports this client. Not claimed anywhere |
 
-The README's "How this was built" line ("Built with Claude Code. Reviewed by Joey Al and in a separate Claude session.") is **pending** until both reviews above are done. If either doesn't happen, the line must be changed before the repo goes public.
+The README's "How this was built" line is: "Built with Claude Code. Independently reviewed in a separate Claude session. Details in REVIEW-REPORT.md." The owner review is added to it, and to this table, once Joey Al confirms he has read the README on GitHub.
 
 ## Phase 5 results (fresh clone, commit `47e9911`)
 
@@ -59,7 +59,7 @@ In the working copy, with the sibling repos next to it: 147 passed, including go
 
 ## Open items
 
-- The two pending reviews above.
+- The owner review (Joey Al), not yet recorded.
 - Live runs: a real llama-server and model, the Gemini API, and the delegates. None was run during the build (ADR-008, ADR-009).
 - Before a model is downloaded: record its license in `docs/MODELS.md`.
 
@@ -70,3 +70,15 @@ One pass of fixes before the owner's review, pushed as one push.
 - Dependabot: the `actions/checkout` and `actions/setup-node` updates were merged after CI passed on each; the TypeScript 7 group PR was closed, and TypeScript major updates are now ignored in `.github/dependabot.yml` (see `docs/DECISIONS.md`).
 - R-10 (above): flaky-test fix. The gate result for the pushed commit is below.
 - Gate run three times in a fresh clone at `603f4c2`: canary caught by all three tools, gitleaks on full history clean, scanner with the private denylist 0 findings, 144 passed and 3 skipped (golden; no sibling repos in the clone) in every coverage and repeat run (9 runs), demo green with a normal and an empty environment. This line was added after the gate, in a docs-only commit.
+
+## Independent review findings
+
+From the separate Claude session's review of commit `f20d25d` (2026-12-27).
+
+| ID | Severity | Finding | Fix |
+|---|---|---|---|
+| CR-01 | High | A later rg glob could re-include `.env` (the last glob wins). | rg file-selection flags denied. SECURITY-AUDIT F-11; red team 15, 15b. |
+| CR-02 | High | A received repository's git config could make T0 `git log` / `git diff` run programs (signature checking, filter drivers). | git and gitleaks refused where the local config defines programs; extra `-c` layer for read commands. F-12; red team 16, 17 (real git). |
+| CR-03 | Medium | npm confirmations showed the script name, not what runs; a project `.npmrc` could set `script-shell` or `node-options`. | Preview shows pre/main/post bodies; risky `.npmrc` refused. F-13; red team 18, 19. |
+| CR-04 | Medium | Secret-file patterns and protected folders were too narrow. | Shared case-insensitive secret list; more protected folders; broad workspace roots rejected. F-14; red team 20; config tests. |
+| CR-06 | Low | Loopback fetch reached any local port. | Only the model's port and `policy.json` `loopbackPorts`. F-15; red team 21. |

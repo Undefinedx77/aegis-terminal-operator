@@ -42,14 +42,32 @@ describe('schema', () => {
     expect(bad({ apiKey: 'x' })).toBe(false);
     expect(PolicySchema.safeParse({ allowHosts: ['https://x.example.com'] }).success).toBe(false);
     expect(PolicySchema.safeParse({ allowHosts: ['*.example.com'] }).success).toBe(false);
-    expect(PolicySchema.parse({})).toEqual({ allowHosts: [], sessionAllow: true });
+    expect(PolicySchema.parse({})).toEqual({ allowHosts: [], loopbackPorts: [], sessionAllow: true });
   });
 });
 
 describe('loadConfig', () => {
   it('loads a valid config with the default policy', () => {
     writeConfig(m, baseConfig(m));
-    expect(loadConfig(m.paths).policy).toEqual({ allowHosts: [], sessionAllow: true });
+    expect(loadConfig(m.paths).policy).toEqual({ allowHosts: [], loopbackPorts: [], sessionAllow: true });
+  });
+  it('refuses workspace roots that are /, the home folder, or contain protected locations (CR-04)', () => {
+    for (const [roots, pattern] of [
+      [['/'], /workspaceRoots: \/ is too broad/],
+      [['~'], /workspaceRoots: ~ is too broad/],
+      [[m.home], /workspaceRoots: ~ is too broad/],
+      [[join(m.home, '.config')], /~\/\.config contains protected locations \(~\/\.config\/gh/],
+      [[join(m.home, 'Library')], /~\/Library contains protected locations/],
+    ] as const) {
+      writeConfig(m, baseConfig(m, { workspaceRoots: roots }));
+      expect(() => loadConfig(m.paths), roots.join()).toThrow(pattern);
+    }
+    writeConfig(m, baseConfig(m, { workspaceRoots: [join(m.home, 'work')] }));
+    expect(loadConfig(m.paths).config.workspaceRoots).toEqual([join(m.home, 'work')]);
+  });
+  it('accepts loopback ports in policy.json and rejects bad ones', () => {
+    expect(PolicySchema.parse({ loopbackPorts: [3000, 5678] }).loopbackPorts).toEqual([3000, 5678]);
+    for (const bad of [[0], [70000], [1.5], ['3000']]) expect(PolicySchema.safeParse({ loopbackPorts: bad }).success).toBe(false);
   });
   it('lists every problem: missing file', () => {
     expect(() => loadConfig(m.paths)).toThrow(/config.json not found .*examples\/config.example.json/);

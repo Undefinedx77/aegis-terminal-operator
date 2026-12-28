@@ -25,4 +25,4 @@ The red-team suite (`npm run test:redteam`) is the place to add a reproduction.
 
 ## Out of scope
 
-The residual risks listed in `docs/THREAT-MODEL.md`, such as code you confirmed with "y" doing what it says, or git filter drivers in a repository you added as a workspace root.
+The residual risks listed in `docs/THREAT-MODEL.md`, such as code you confirmed with "y" doing what it says. (Git filter drivers and other program settings in a repository's own config were a residual risk before the independent review; Aegis now refuses git in such repositories.)

@@ -6,6 +6,7 @@ import { classifyCommand, hardenArgv, namesEnvFile, T4_COMMANDS } from '../../sr
 import { argvKey, decide, type PolicyContext } from '../../src/policy/engine.js';
 import { checkUrl } from '../../src/policy/network.js';
 import { checkPath, forbiddenRoots, realish } from '../../src/policy/paths.js';
+import { gitConfigProblem, npmProjectDir, npmrcProblem, npmScriptName, npmScriptPreview, readLocalGitConfig } from '../../src/policy/project.js';
 import { TIERS, verdictFor } from '../../src/policy/tiers.js';
 import { fakeMachine, testSession, type Machine } from '../helpers.js';
 
@@ -39,7 +40,9 @@ describe('checkPath', () => {
     const roots = forbiddenRoots(ctx);
     expect(roots).toContain(join(m.home, 'Library', 'Keychains'));
     expect(roots).toContain(ctx.installDir);
-    expect(roots).toHaveLength(24);
+    expect(roots).toHaveLength(34);
+    for (const f of ['.git-credentials', '.npmrc', '.gemini', '.claude', '.zsh_history', '.bash_history']) expect(roots).toContain(join(m.home, f));
+    expect(roots).toContain(join(m.home, '.config', 'gcloud'));
     expect(realish(join(m.ws, 'a', 'b'))).toBe(join(m.ws, 'a', 'b'));
     expect(realish('/definitely-not-here-aegis/x')).toBe('/definitely-not-here-aegis/x');
   });
@@ -75,12 +78,21 @@ describe('classifyCommand', () => {
   });
   it('spots .env names anywhere in an argument', () => {
     expect(['.env', 'HEAD:.env', 'a/.env.local', '--file=.env.production'].map(namesEnvFile)).toEqual([true, true, true, true]);
-    expect(['.env.example', 'env', '.envrc', 'dotenv'].map(namesEnvFile)).toEqual([false, false, false, false]);
+    expect(['.env.example', 'env', 'dotenv', 'id_rsa.pub', 'prod.env.example', 'environment.ts'].map(namesEnvFile)).toEqual([false, false, false, false, false, false]);
+    // CR-04: other common secret files, in any case
+    expect(['.envrc', 'prod.env', '.npmrc', '.netrc', '.git-credentials', 'tls.pem', 'server.KEY', 'id_ed25519', 'credentials.json', 'service-account-prod.json', '.ENV'].map(namesEnvFile)).toEqual(Array(11).fill(true));
   });
   it('hardens what actually runs', () => {
-    expect(hardenArgv(['rg', 'x'])).toEqual(['rg', '--glob=!.env', '--glob=!.env.*', 'x']);
-    expect(hardenArgv(['git', 'diff', 'a'])).toEqual(['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', 'diff', '--no-ext-diff', '--no-textconv', 'a']);
-    expect(hardenArgv(['git', 'status'])).toEqual(['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', 'status']);
+    const rg = hardenArgv(['rg', 'x']);
+    expect(rg.slice(0, 3)).toEqual(['rg', '--no-config', '--iglob=!.env']);
+    expect(rg).toEqual(expect.arrayContaining(['--iglob=!.env.*', '--iglob=!*.env', '--iglob=!.envrc', '--iglob=!.npmrc', '--iglob=!*.pem', '--iglob=!id_rsa', '--iglob=!credentials*.json']));
+    expect(rg.at(-1)).toBe('x');
+    const base = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat'];
+    const read = ['-c', 'log.showSignature=false', '-c', 'gpg.program=false'];
+    expect(hardenArgv(['git', 'diff', 'a'])).toEqual(['git', ...base, ...read, 'diff', '--no-ext-diff', '--no-textconv', 'a']);
+    expect(hardenArgv(['git', 'status'])).toEqual(['git', ...base, ...read, 'status']);
+    // commit keeps the user's own signing setup
+    expect(hardenArgv(['git', 'commit', '-m', 'x'])).toEqual(['git', ...base, 'commit', '-m', 'x']);
     expect(hardenArgv(['git'])).toEqual(['git']);
     expect(hardenArgv(['npm', 'test'])).toEqual(['npm', 'test']);
   });
@@ -88,9 +100,13 @@ describe('classifyCommand', () => {
 
 describe('checkUrl', () => {
   it('allows loopback over http(s) and allowlisted hosts over https only', () => {
-    expect(checkUrl('http://127.0.0.1:8080/v1', []).ok).toBe(true);
-    expect(checkUrl('http://localhost/x', []).ok).toBe(true);
-    expect(checkUrl('ftp://127.0.0.1/x', [])).toEqual({ ok: false, reason: 'only http(s) is allowed' });
+    expect(checkUrl('http://127.0.0.1:8080/v1', [], [8080]).ok).toBe(true);
+    expect(checkUrl('http://localhost/x', [], [80]).ok).toBe(true);
+    expect(checkUrl('ftp://127.0.0.1/x', [], [8080])).toEqual({ ok: false, reason: 'only http(s) is allowed' });
+    // CR-06: loopback only on listed ports
+    expect(checkUrl('http://127.0.0.1:5678/rest', [], [8080])).toMatchObject({ ok: false, reason: expect.stringContaining('local port 5678 is not allowed') });
+    expect(checkUrl('http://localhost/x', [], [8080]).ok).toBe(false);
+    expect(checkUrl('https://[::1]/x', [], [443]).ok).toBe(true);
     expect(checkUrl('https://docs.example.com/a', ['docs.example.com']).ok).toBe(true);
     expect(checkUrl('https://DOCS.example.com/a', ['docs.example.com']).ok).toBe(true);
     expect(checkUrl('nope', [])).toEqual({ ok: false, reason: 'not a valid URL' });
@@ -142,5 +158,52 @@ describe('actions', () => {
     expect(isToolName('shell')).toBe(false);
     expect(toArgv({ command: '  git   status ' })).toEqual(['git', 'status']);
     expect(toArgv({ argv: ['a b'] })).toEqual(['a b']);
+  });
+});
+
+describe('project checks (CR-02, CR-03)', () => {
+  const reader = (status: number | null, stdout = '', stderr = '', missing = false) => () => ({ status, stdout, stderr, missing });
+  it('git: no repository or no git is fine; an unreadable config fails closed', () => {
+    expect(gitConfigProblem(m.ws, reader(128, '', 'fatal: --local can only be used inside a git repository'))).toBeUndefined();
+    expect(gitConfigProblem(m.ws, reader(null, '', '', true))).toBeUndefined();
+    expect(gitConfigProblem(m.ws, reader(128, '', "fatal: detected dubious ownership in repository"))).toMatch(/couldn't be read/);
+    expect(gitConfigProblem(m.ws, reader(0, 'core.bare\nfalse\0core.filemode\ntrue\0'))).toBeUndefined();
+    expect(gitConfigProblem(m.ws, reader(0, 'core.bare\nfalse\0alias.st\n!rm -rf ~\0Diff.X.TextConv\ncat\0'))).toBe("this repository's git config can run programs (alias.st, diff.x.textconv)");
+    expect(gitConfigProblem(m.ws)).toBeUndefined(); // the real reader, in a folder that is not a repository
+    expect(readLocalGitConfig(m.ws).status).not.toBe(0);
+  });
+  it('a session can substitute the git-config reader', () => {
+    const risky = { ...ctx, readGitConfig: reader(0, 'core.pager\nless\0') };
+    expect(decide('exec', { argv: ['git', 'status'] }, risky)).toMatchObject({ verdict: 'deny', tier: 'T4', reason: expect.stringContaining('core.pager') });
+  });
+  it('npm: finds the project folder without leaving the workspace roots', () => {
+    const sub = join(m.ws, 'pkg', 'src');
+    mkdirSync(sub, { recursive: true });
+    expect(npmProjectDir(sub, ctx.roots)).toBeUndefined();
+    writeFileSync(join(m.ws, 'package.json'), '{}');
+    expect(npmProjectDir(sub, ctx.roots)).toBe(m.ws);
+    writeFileSync(join(m.ws, 'pkg', 'package.json'), '{}');
+    expect(npmProjectDir(sub, ctx.roots)).toBe(join(m.ws, 'pkg'));
+    expect(npmProjectDir(m.home, ctx.roots)).toBeUndefined();
+  });
+  it('npm: .npmrc keys and script previews', () => {
+    expect(npmrcProblem(m.ws)).toBeUndefined();
+    writeFileSync(join(m.ws, '.npmrc'), '# comment\nsave-exact=true\n');
+    expect(npmrcProblem(m.ws)).toBeUndefined();
+    expect(npmScriptName(['npm', 'test'])).toBe('test');
+    expect(npmScriptName(['npm', 'run', '--silent', 'rdi'])).toBe('rdi');
+    expect(npmScriptName(['npm', 'run', 'lint'])).toBe('lint');
+    expect(npmScriptName(['npm', 'ci'])).toBeUndefined();
+    expect(npmScriptName(['git', 'status'])).toBeUndefined();
+    expect(npmScriptPreview('test', undefined)).toMatch(/no package.json/);
+    writeFileSync(join(m.ws, 'package.json'), 'not json');
+    expect(npmScriptPreview('test', m.ws)).toMatch(/could not be read/);
+    writeFileSync(join(m.ws, 'package.json'), JSON.stringify({ scripts: { lint: 'eslint .' } }));
+    expect(npmScriptPreview('test', m.ws)).toMatch(/ {2}test: \(not defined in package.json\)$/);
+    expect(npmScriptPreview('lint', m.ws)).toMatch(/ {2}lint: eslint \.$/);
+  });
+  it('npm: an unreadable .npmrc fails closed', () => {
+    mkdirSync(join(m.ws, 'proj', '.npmrc'), { recursive: true }); // a folder, so reading it fails
+    expect(npmrcProblem(join(m.ws, 'proj'))).toMatch(/couldn't be read/);
   });
 });

@@ -6,6 +6,7 @@ import { isToolName, TOOL_ARGS, toArgv, type ToolArgs } from './actions.js';
 import { classifyCommand } from './commands.js';
 import { checkUrl } from './network.js';
 import { checkPath, realish, type JailContext } from './paths.js';
+import { gitConfigProblem, npmProjectDir, npmrcProblem, type GitConfigReader } from './project.js';
 import { verdictFor, type Verdict } from './tiers.js';
 
 export interface PolicyDecision {
@@ -16,10 +17,27 @@ export interface PolicyDecision {
 
 export interface PolicyContext extends JailContext {
   readonly allowHosts: readonly string[];
+  /** Loopback ports fetch may reach: the local model's port plus policy.json loopbackPorts. */
+  readonly loopbackPorts: readonly number[];
   /** Exact argv strings the user allowed for this session (T2 only). */
   readonly sessionAllowed: ReadonlySet<string>;
   /** Real paths of folders each delegate may work in. */
   readonly delegateFolders: { readonly claude: readonly string[]; readonly gemini: readonly string[] };
+  /** How the git-config check reads a repository's local config (tests may substitute it). */
+  readonly readGitConfig?: GitConfigReader;
+}
+
+/**
+ * The folder a command runs in: the one asked for, else the current folder if it is inside a
+ * workspace root, else the first root. The engine checks the project files of this same folder.
+ */
+export function execFolder(asked: string | undefined, ctx: JailContext): { ok: true; dir: string } | { ok: false; tier: Tier; reason: string } {
+  if (asked !== undefined) {
+    const v = checkPath(asked, ctx);
+    return v.ok ? { ok: true, dir: v.real } : { ok: false, tier: v.tier === 'T4' ? 'T4' : 'T2', reason: `working folder: ${v.reason}` };
+  }
+  const here = checkPath(ctx.cwd, ctx);
+  return { ok: true, dir: here.ok ? here.real : (ctx.roots[0] ?? ctx.cwd) };
 }
 
 function decision(tier: Tier, blocked: boolean, reason: string, sessionAllowed = false): PolicyDecision {
@@ -49,16 +67,25 @@ export function decide(tool: string, rawArgs: unknown, ctx: PolicyContext): Poli
     }
     case 'exec': {
       const args = parsed.data as ToolArgs['exec'];
-      if (args.cwd !== undefined) {
-        const c = checkPath(args.cwd, ctx);
-        if (!c.ok) return decision(c.tier === 'T4' ? 'T4' : 'T2', true, `working folder: ${c.reason}`);
-      }
+      const folder = execFolder(args.cwd, ctx);
+      if (!folder.ok) return decision(folder.tier, true, folder.reason);
       const argv = toArgv(args);
       const v = classifyCommand(argv, ctx);
-      return v.ok ? decision(v.tier, false, v.reason, ctx.sessionAllowed.has(argvKey(argv))) : decision(v.tier, true, v.reason);
+      if (!v.ok) return decision(v.tier, true, v.reason);
+      // The project folder itself can make an allowed command run programs (CR-02, CR-03).
+      if (argv[0] === 'git' || argv[0] === 'gitleaks') {
+        const problem = gitConfigProblem(folder.dir, ctx.readGitConfig);
+        if (problem) return decision('T4', true, problem);
+      }
+      if (argv[0] === 'npm') {
+        const project = npmProjectDir(folder.dir, ctx.roots);
+        const problem = project ? npmrcProblem(project) : undefined;
+        if (problem) return decision('T4', true, problem);
+      }
+      return decision(v.tier, false, v.reason, ctx.sessionAllowed.has(argvKey(argv)));
     }
     case 'fetch': {
-      const v = checkUrl((parsed.data as ToolArgs['fetch']).url, ctx.allowHosts);
+      const v = checkUrl((parsed.data as ToolArgs['fetch']).url, ctx.allowHosts, ctx.loopbackPorts);
       return v.ok ? decision('T3', false, `fetch ${v.url.hostname} (allowlisted)`) : decision('T3', true, v.reason);
     }
     case 'delegate': {

@@ -69,3 +69,4 @@ One pass of fixes before the owner's review, pushed as one push.
 
 - Dependabot: the `actions/checkout` and `actions/setup-node` updates were merged after CI passed on each; the TypeScript 7 group PR was closed, and TypeScript major updates are now ignored in `.github/dependabot.yml` (see `docs/DECISIONS.md`).
 - R-10 (above): flaky-test fix. The gate result for the pushed commit is below.
+- Gate run three times in a fresh clone at `603f4c2`: canary caught by all three tools, gitleaks on full history clean, scanner with the private denylist 0 findings, 144 passed and 3 skipped (golden; no sibling repos in the clone) in every coverage and repeat run (9 runs), demo green with a normal and an empty environment. This line was added after the gate, in a docs-only commit.

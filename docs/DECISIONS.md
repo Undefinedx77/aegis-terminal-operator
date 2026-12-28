@@ -51,3 +51,7 @@ The blueprint listed one file per tool and per delegate. They were folded into `
 ## ADR-012: Voice (phase E) is not built
 
 Push-to-talk needs an audio-capture tool, whisper.cpp and a model, all downloads that depend on the hardware. `aegis voice` says it is not built, and the config schema only accepts `voice.enabled: false`.
+
+## ADR-013: TypeScript major updates wait for typescript-eslint
+
+Dependabot ignores TypeScript major versions (`.github/dependabot.yml`): the TypeScript 7 update failed `npm ci` because typescript-eslint 8.77 doesn't support it yet, so a major moves only by hand, once the linter does.

@@ -80,7 +80,7 @@ describe('exec', () => {
     expect(await runCommand(['node', slow], { cwd: m.ws, env: process.env, timeoutMs: 200 })).toMatchObject({ timedOut: true, signal: 'SIGTERM' });
     await expect(runCommand([], { cwd: m.ws, env: {} })).rejects.toThrow('empty command');
     await expect(runCommand(['aegis-no-such-command-xyz'], { cwd: m.ws, env: process.env })).rejects.toThrow(/ENOENT/);
-  });
+   }, 20_000);
   it('cancel stops the child and its own children (the whole process group)', async () => {
     const grandchildPidFile = join(m.ws, 'grandchild.pid');
     const parent = join(m.ws, 'parent.mjs');
@@ -93,10 +93,19 @@ writeFileSync(${JSON.stringify(grandchildPidFile)}, String(c.pid)); setTimeout((
     const grandchild = Number(readFileSync(grandchildPidFile, 'utf8'));
     ac.abort();
     await expect(p).rejects.toThrow('cancelled');
-    await new Promise((r) => setTimeout(r, 200));
-    expect(() => process.kill(grandchild, 0)).toThrow();
+    // A killed process can linger as a zombie until launchd/init reaps it; poll rather than sleep.
+    const alive = () => {
+      try {
+        process.kill(grandchild, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 100 && alive(); i += 1) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
     await expect(runCommand(['node', parent], { cwd: m.ws, env: process.env, signal: ac.signal })).rejects.toThrow('cancelled');
-  });
+  }, 20_000);
   it('killGroup tolerates processes that are already gone', () => {
     expect(() => killGroup(2 ** 22 - 7)).not.toThrow();
   });

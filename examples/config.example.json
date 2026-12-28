@@ -1,0 +1,27 @@
+{
+  "workspaceRoots": ["~/projects"],
+  "publicPaths": ["~/projects/public-notes"],
+  "providers": {
+    "local": {
+      "kind": "llamacpp",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "model": "qwen2.5-1.5b-instruct-q4_k_m"
+    },
+    "gemini": {
+      "kind": "gemini",
+      "enabled": false,
+      "apiKeyRef": "keychain:aegis-gemini"
+    }
+  },
+  "delegates": {
+    "claudeCode": { "enabled": false, "maxTurns": 10, "allowedTools": ["Read", "Grep", "Glob"], "folders": [] },
+    "geminiCli": { "enabled": false, "folders": [] }
+  },
+  "budgets": { "maxSteps": 20, "maxMinutes": 10, "maxTokens": 20000, "maxDelegationsPerTask": 2 },
+  "skills": {
+    "reDealIntelligence": "~/projects/re-deal-intelligence",
+    "leadScoring": "~/projects/b2b-lead-scoring-engine",
+    "contentPipeline": "~/projects/ai-content-pipeline"
+  },
+  "voice": { "enabled": false }
+}

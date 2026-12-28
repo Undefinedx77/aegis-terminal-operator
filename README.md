@@ -125,9 +125,9 @@ Plus: `.env` files can't be read, searched or named in a command (`git show HEAD
 
 | Check | Result |
 |---|---|
-| Tests | 147 passed in 15 files (Node 22.24) |
+| Tests | 147 passed in 15 files with the sibling repositories present; 144 passed and 3 skipped (the golden test) in a clean clone, in three runs (Node 22.24) |
 | Red-team suite | 23 passed |
-| Coverage, all of `src/` | 97.05% statements, 91.11% branches |
+| Coverage, all of `src/` | 97.05% statements, 91.11% branches (96.82% / 90.79% in a clean clone) |
 | Coverage gates | `src/policy` 99.44% / 98.47% · `src/router` 100% / 92.3% · `src/core` 97.81% / 89.82% (statements / branches) |
 | Golden parity through Aegis | 12 of 12 deals, 10 of 10 leads, 3 of 3 caption briefs match `expected-results.json` (SHA-256 checked), running the real sibling CLIs through the policy engine. This test runs only when those repositories are checked out next to this one, so CI skips it. |
 | Network | A test runs the llama.cpp provider against a real HTTP server on 127.0.0.1 and fails if any other host is called |

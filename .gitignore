@@ -1,0 +1,24 @@
+# secrets and private terms
+.env
+.env.*
+!.env.example
+.scan-denylist
+
+# local data and output
+data/
+out/
+logs/
+*.log
+
+# tooling
+node_modules/
+coverage/
+dist/
+.DS_Store
+.aegis/
+*.gguf
+
+# aegis runtime state, models, audio and handoffs never go in git
+*.wav
+HANDOFF.md
+aegis-captions/
